@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["BleBeaconModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.blebeacon.BleBeaconModule"]
+  }
+}
