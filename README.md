@@ -36,7 +36,18 @@ Use at least one iPhone and one Android phone, with the app open on screen.
 Write down what you saw for each. Those numbers decide the hit range and margin
 in `src/proximity.ts` (`DEFAULT_HIT_RULES`).
 
-## Install it on your phones
+## Install it on an Android phone (easiest)
+
+Every push to `main` builds an APK on GitHub's servers (Actions tab, about 15 min).
+
+1. On the phone, open the repo's **Releases** page and pick the newest *Test build*.
+2. Tap `hostel-tag-test.apk` to download, then open it.
+3. Allow your browser to install unknown apps when Android asks, then tap Install.
+4. Open **Hostel Tag**, tap Start and allow *Nearby devices*.
+
+With only one phone you'll see *NOBODY IN RANGE*: install it on a second phone to test.
+
+## Build it yourself with Expo (needed for iPhone)
 
 The app uses custom Bluetooth code, so it **cannot run in Expo Go**. You need
 a test build, made in the cloud by Expo (no Mac needed).

@@ -1,0 +1,63 @@
+name: Android test APK
+
+# Builds an installable APK on GitHub's servers and attaches it to a
+# GitHub Release, so it can be downloaded straight onto a phone.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install
+        run: npm ci
+
+      - name: Test and typecheck
+        run: npm test && npm run typecheck
+
+      - name: Generate Android project
+        run: npx expo prebuild --platform android --no-install
+        env:
+          EXPO_OFFLINE: "1"
+
+      # Release build: the JavaScript is bundled inside, so the app runs on its
+      # own without a computer. Signed with the debug key: fine for testers,
+      # not for the Play Store.
+      - name: Build APK
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk hostel-tag-test.apk
+          tag="test-build-${{ github.run_number }}"
+          gh release create "$tag" hostel-tag-test.apk \
+            --title "Test build ${{ github.run_number }}" \
+            --notes "Bluetooth test bench, built from ${GITHUB_SHA::7}. Open this page on your Android phone and tap hostel-tag-test.apk to install." \
+            --prerelease
