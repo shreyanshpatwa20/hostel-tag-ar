@@ -3,10 +3,12 @@
 A camera-and-Bluetooth tag game for hostels: random game windows, a gun HUD,
 and hits confirmed by who is physically closest to where you're aiming.
 
-**Current stage: Bluetooth test bench.** Before building game screens, this
-app answers the one question everything depends on: can phones reliably tell
-which player is nearest, through a real hostel corridor, on both iPhone and
-Android?
+**Current stage: practice mode.** The app opens on the combat screen: live
+camera, crosshair, a first-person gun, FIRE, reload and three guns to swap
+between. A shot hits when Bluetooth finds exactly one player within range.
+Hits only count on the shooter's phone for now: the other player's phone
+doesn't know it was hit until the game server is added. Tap the Bluetooth
+chip at the top to open the test bench.
 
 ## What the test bench does
 
@@ -101,7 +103,10 @@ The first time you build, Expo may ask you to change the app id
 
 | Path | What it is |
 |---|---|
-| `App.tsx` | The test bench screen |
+| `App.tsx` | Switches between the combat screen and the test bench |
+| `src/screens/CombatScreen.tsx` | Camera + gun screen |
+| `src/screens/BenchScreen.tsx` | Bluetooth test bench |
+| `src/game/` | Guns, skins and combat rules: ammo, reload, damage, kills (tested) |
 | `src/proximity.ts` | Signal smoothing, distance estimate, hit/blocked rules (tested) |
 | `src/bluetooth.ts` | Permissions, scanning (`react-native-ble-plx`) and broadcasting |
 | `modules/ble-beacon/` | Our own native module that broadcasts the player id (Swift + Kotlin) |
@@ -111,6 +116,7 @@ Developer commands: `npm test`, `npm run typecheck`.
 ## Roadmap
 
 1. ✅ Bluetooth test bench (this)
-2. Camera view with on-device person detection in the crosshair
-3. Rooms, health, kills and respawn on Firebase; random game windows with push alerts
-4. Gun HUD, gun locker and skins (designs on the canvas mock-up)
+2. ✅ Camera + gun screen (practice mode)
+3. On-device person detection in the crosshair
+4. Rooms, health, kills and respawn on Firebase; random game windows with push alerts
+5. Gun locker and skins

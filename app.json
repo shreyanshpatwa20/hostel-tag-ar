@@ -20,9 +20,10 @@
       "predictiveBackGestureEnabled": false,
       "package": "com.hosteltag.ar",
       "permissions": [
-        "android.permission.BLUETOOTH_SCAN",
+        "android.permission.BLUETOOTH_ADVERTISE",
         "android.permission.BLUETOOTH_CONNECT",
-        "android.permission.BLUETOOTH_ADVERTISE"
+        "android.permission.BLUETOOTH_SCAN",
+        "android.permission.CAMERA"
       ]
     },
     "web": {
@@ -35,6 +36,14 @@
           "isBackgroundEnabled": false,
           "neverForLocation": true,
           "bluetoothAlwaysPermission": "Hostel Tag uses Bluetooth to find players near you during a game."
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Hostel Tag shows the camera view while you aim. Nothing is recorded or uploaded.",
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": false
         }
       ]
     ]
