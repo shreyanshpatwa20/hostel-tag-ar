@@ -1,5 +1,6 @@
 import { StatusBar } from 'expo-status-bar';
 import { useState } from 'react';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { makePlayerId } from './src/proximity';
 import { BenchScreen } from './src/screens/BenchScreen';
@@ -13,13 +14,15 @@ export default function App() {
   const prox = useProximity(myId);
 
   return (
-    <SafeAreaProvider>
-      <StatusBar hidden />
-      {screen === 'combat' ? (
-        <CombatScreen prox={prox} onOpenBench={() => setScreen('bench')} />
-      ) : (
-        <BenchScreen myId={myId} prox={prox} onBack={() => setScreen('combat')} />
-      )}
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <StatusBar hidden />
+        {screen === 'combat' ? (
+          <CombatScreen prox={prox} onOpenBench={() => setScreen('bench')} />
+        ) : (
+          <BenchScreen myId={myId} prox={prox} onBack={() => setScreen('combat')} />
+        )}
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }

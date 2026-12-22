@@ -2,6 +2,7 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
 import { useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Linking, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { GestureDetector, useLongPressGesture } from 'react-native-gesture-handler';
 import Svg, { Circle, Line, Path, Polygon } from 'react-native-svg';
 import PersonDetector from '../../modules/person-detector';
 import { GunArt } from '../components/GunArt';
@@ -55,6 +56,28 @@ export function CombatScreen({ prox, onOpenBench }: { prox: Proximity; onOpenBen
   const cameraRef = useRef<CameraView>(null);
   const detectRef = useRef<{ t: number; p: Promise<boolean | null> } | null>(null);
   const layoutRef = useRef({ W, H, cx: 0, cy: 0, zoom: 1 });
+  const [firing, setFiring] = useState(false);
+  const onFireRef = useRef<() => void>(() => {});
+
+  // AIM and FIRE track their own fingers, so you can hold AIM with the left
+  // thumb and tap FIRE with the right. AIM zooms only while held.
+  const aimGesture = useLongPressGesture({
+    minDuration: 0,
+    maxDistance: 10000,
+    runOnJS: true,
+    onBegin: () => setAiming(true),
+    onFinalize: () => setAiming(false),
+  });
+  const fireGesture = useLongPressGesture({
+    minDuration: 0,
+    maxDistance: 10000,
+    runOnJS: true,
+    onBegin: () => {
+      setFiring(true);
+      onFireRef.current();
+    },
+    onFinalize: () => setFiring(false),
+  });
 
   const setCombat = (s: CombatState) => {
     combatRef.current = s;
@@ -205,6 +228,8 @@ export function CombatScreen({ prox, onOpenBench }: { prox: Proximity; onOpenBen
         break;
     }
   }
+
+  onFireRef.current = onFire;
 
   function onReload() {
     const next = startReload(combatRef.current, Date.now());
@@ -377,24 +402,33 @@ export function CombatScreen({ prox, onOpenBench }: { prox: Proximity; onOpenBen
         </View>
       </View>
 
-      {/* right thumb: aim + fire */}
-      <Pressable
-        onPress={() => setAiming((a) => !a)}
-        accessibilityRole="button"
-        accessibilityState={{ selected: aiming }}
-        accessibilityLabel={aiming ? 'Stop aiming' : 'Aim, zoom 1.5 times'}
-        style={[s.aim, aiming && s.aimOn]}
-      >
-        <Text style={[s.aimText, aiming && { color: C.onAmber }]}>{aiming ? '1.5×' : 'AIM'}</Text>
-      </Pressable>
-      <Pressable
-        onPressIn={onFire}
-        accessibilityRole="button"
-        accessibilityLabel="Fire"
-        style={({ pressed }) => [s.fire, (reloading || combat.ammo === 0) && s.fireOff, pressed && s.firePressed]}
-      >
-        <Text style={s.fireText}>FIRE</Text>
-      </Pressable>
+      {/* left thumb: hold to aim */}
+      <GestureDetector gesture={aimGesture}>
+        <View
+          accessible
+          accessibilityRole="button"
+          accessibilityState={{ selected: aiming }}
+          accessibilityLabel="Aim: hold to zoom 1.5 times"
+          onAccessibilityTap={() => setAiming((a) => !a)}
+          style={[s.aim, aiming && s.aimOn]}
+        >
+          <Text style={[s.aimText, aiming && { color: C.onAmber }]}>{aiming ? '1.5×' : 'AIM'}</Text>
+          <Text style={[s.aimHint, aiming && { color: C.onAmber }]}>HOLD</Text>
+        </View>
+      </GestureDetector>
+
+      {/* right thumb: fire */}
+      <GestureDetector gesture={fireGesture}>
+        <View
+          accessible
+          accessibilityRole="button"
+          accessibilityLabel="Fire"
+          onAccessibilityTap={onFire}
+          style={[s.fire, (reloading || combat.ammo === 0) && s.fireOff, firing && s.firePressed]}
+        >
+          <Text style={s.fireText}>FIRE</Text>
+        </View>
+      </GestureDetector>
 
       {/* knocked down */}
       {down && (
@@ -459,11 +493,11 @@ const s = StyleSheet.create({
   smallBtnText: { color: C.text, fontWeight: '800', fontSize: 13, letterSpacing: 1 },
   aim: {
     position: 'absolute',
-    right: 52,
-    bottom: 154,
-    width: 64,
-    height: 64,
-    borderRadius: 32,
+    left: 222,
+    bottom: 28,
+    width: 84,
+    height: 84,
+    borderRadius: 42,
     borderWidth: 2,
     borderColor: C.amber,
     backgroundColor: C.glass,
@@ -471,7 +505,8 @@ const s = StyleSheet.create({
     justifyContent: 'center',
   },
   aimOn: { backgroundColor: C.amber },
-  aimText: { color: C.amber, fontWeight: '900', fontSize: 15, letterSpacing: 1.5 },
+  aimText: { color: C.amber, fontWeight: '900', fontSize: 17, letterSpacing: 1.5 },
+  aimHint: { color: C.dim, fontWeight: '700', fontSize: 9, letterSpacing: 1.5 },
   fire: {
     position: 'absolute',
     right: 28,
