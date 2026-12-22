@@ -5,6 +5,7 @@ import { AccessibilityInfo, Animated, Linking, Pressable, StyleSheet, Text, View
 import { GestureDetector, useLongPressGesture } from 'react-native-gesture-handler';
 import Svg, { Circle, Line, Path, Polygon } from 'react-native-svg';
 import PersonDetector from '../../modules/person-detector';
+import { BulletMarks, type MarksApi } from '../components/BulletMarks';
 import { GunArt } from '../components/GunArt';
 import { ProximityRadar } from '../components/ProximityRadar';
 import { crosshairInPhoto, onAPerson } from '../game/aim';
@@ -23,7 +24,10 @@ import {
   type CombatState,
 } from '../game/combat';
 import { RARITY_COLOR, SKINS, type GunId } from '../game/guns';
+import { swayTarget } from '../game/motion';
+import { listenMotion } from '../motionSensor';
 import { callsign, checkTarget } from '../proximity';
+import { sfx, loadSounds } from '../sfx';
 import { C } from '../theme';
 import type { Proximity } from '../useProximity';
 
@@ -79,9 +83,20 @@ export function CombatScreen({ prox, onOpenBench }: { prox: Proximity; onOpenBen
     onFinalize: () => setFiring(false),
   });
 
+  const marksRef = useRef<MarksApi | null>(null);
+  const sway = useRef(new Animated.ValueXY({ x: 0, y: 0 })).current;
+  const swayRot = useRef(new Animated.Value(0)).current;
+  const dip = useRef(new Animated.Value(0)).current;
+
   const setCombat = (s: CombatState) => {
+    const prev = combatRef.current;
     combatRef.current = s;
     setCombatState(s);
+    // A new reload started (by the button or an empty magazine): play its sound.
+    if (s.reloadingUntil && s.reloadingUntil !== prev.reloadingUntil && s.reloadingUntil > Date.now()) {
+      sfx.reload(currentGun(s).id);
+    }
+    if (currentGun(s).id !== currentGun(prev).id) sfx.stopReloads();
   };
   const later = (fn: () => void, ms: number) => timers.current.push(setTimeout(fn, ms));
   const showToast = (text: string, tone: 'amber' | 'red' | 'dim', ms = 1100) => {
@@ -90,6 +105,7 @@ export function CombatScreen({ prox, onOpenBench }: { prox: Proximity; onOpenBen
   };
 
   useEffect(() => {
+    loadSounds();
     prox.start();
     AccessibilityInfo.isReduceMotionEnabled().then(setReduceMotion);
     const t = timers.current;
@@ -119,6 +135,21 @@ export function CombatScreen({ prox, onOpenBench }: { prox: Proximity; onOpenBen
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prox.setOnHit]);
 
+  // Gun sway: the gun lags behind the way you turn, smoothed.
+  const kRef = useRef(1);
+  useEffect(() => {
+    if (reduceMotion) return;
+    const cur = { x: 0, y: 0, rot: 0 };
+    return listenMotion((r) => {
+      const t = swayTarget(r, kRef.current);
+      cur.x += (t.x - cur.x) * 0.14;
+      cur.y += (t.y - cur.y) * 0.14;
+      cur.rot += (t.rot - cur.rot) * 0.14;
+      sway.setValue({ x: cur.x, y: cur.y });
+      swayRot.setValue(cur.rot);
+    });
+  }, [reduceMotion, sway, swayRot]);
+
   const now = Date.now();
   const down = isDown(combat, now);
 
@@ -141,6 +172,7 @@ export function CombatScreen({ prox, onOpenBench }: { prox: Proximity; onOpenBen
 
   // Layout: crosshair a little above centre, gun at bottom centre, muzzle under the crosshair.
   const k = Math.max(0.9, Math.min(1.3, H / 390));
+  kRef.current = k;
   const cx = W / 2;
   const cy = H / 2 - 30;
   const gunH = 160 * k;
@@ -148,6 +180,10 @@ export function CombatScreen({ prox, onOpenBench }: { prox: Proximity; onOpenBen
   const gunTop = H - gunH + (aiming ? 24 * k : 0);
   const muzzleY = gunTop + gun.muzzleY * k;
   layoutRef.current = { W, H, cx, cy, zoom };
+
+  useEffect(() => {
+    Animated.timing(dip, { toValue: reloading ? 1 : 0, duration: reloading ? 200 : 260, useNativeDriver: true }).start();
+  }, [reloading, dip]);
 
   function scheduleReloadDone(s: CombatState) {
     if (s.reloadingUntil) later(() => setCombat(settle(combatRef.current, Date.now())), s.reloadingUntil - Date.now() + 10);
@@ -195,6 +231,7 @@ export function CombatScreen({ prox, onOpenBench }: { prox: Proximity; onOpenBen
     const [next, f] = fire(combatRef.current, firedAt);
     setCombat(next);
     if (f.kind === 'empty') {
+      sfx.empty();
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       scheduleReloadDone(next);
       return;
@@ -203,7 +240,9 @@ export function CombatScreen({ prox, onOpenBench }: { prox: Proximity; onOpenBen
 
     const shotGun = currentGun(next);
     const shotCheck = check; // what Bluetooth said when the trigger was pulled
+    sfx.shot(shotGun.id);
     kick(shotGun.damage >= 100);
+    const markId = marksRef.current?.add(layoutRef.current.cx, layoutRef.current.cy);
 
     const person = await personInCrosshair();
     const [after, r] = resolveShot(combatRef.current, shotGun, shotCheck, person, callsign);
@@ -217,6 +256,9 @@ export function CombatScreen({ prox, onOpenBench }: { prox: Proximity; onOpenBen
         break;
       case 'hit':
       case 'kill':
+        // It hit a person, not a wall: no bullet hole.
+        if (markId) marksRef.current?.remove(markId);
+        sfx.hit();
         prox.sendHit(r.id, r.damage);
         setHitMark(true);
         later(() => setHitMark(false), 180);
@@ -262,6 +304,7 @@ export function CombatScreen({ prox, onOpenBench }: { prox: Proximity; onOpenBen
         <CameraView ref={cameraRef} style={[StyleSheet.absoluteFill, { transform: [{ scale: zoom }] }]} facing="back" animateShutter={false} />
       </View>
       <View style={[s.vignette, aiming && s.vignetteAim]} pointerEvents="none" />
+      <BulletMarks W={W} H={H} zoom={zoom} apiRef={marksRef} />
       {hurt && <View style={s.hurt} pointerEvents="none" />}
 
       {/* top bar */}
@@ -341,8 +384,9 @@ export function CombatScreen({ prox, onOpenBench }: { prox: Proximity; onOpenBen
           left: gunLeft,
           top: gunTop,
           transform: [
-            { translateY: recoil.interpolate({ inputRange: [0, 1], outputRange: [0, 16] }) },
-            { rotate: recoil.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '-2deg'] }) },
+            { translateX: sway.x },
+            { translateY: Animated.add(sway.y, Animated.add(recoil.interpolate({ inputRange: [0, 1], outputRange: [0, 16] }), dip.interpolate({ inputRange: [0, 1], outputRange: [0, 46 * k] }))) },
+            { rotate: Animated.add(swayRot, Animated.add(recoil.interpolate({ inputRange: [0, 1], outputRange: [0, -2] }), dip.interpolate({ inputRange: [0, 1], outputRange: [0, 14] }))).interpolate({ inputRange: [-90, 90], outputRange: ['-90deg', '90deg'] }) },
           ],
         }}
       >
