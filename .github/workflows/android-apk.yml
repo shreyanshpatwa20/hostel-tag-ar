@@ -1,7 +1,8 @@
 name: Android test APK
 
-# Builds an installable APK on GitHub's servers and attaches it to a
-# GitHub Release, so it can be downloaded straight onto a phone.
+# Builds an installable APK on GitHub's servers, opens it on an emulator to
+# make sure it starts without crashing, and only then attaches it to a
+# GitHub Release so it can be downloaded straight onto a phone.
 on:
   workflow_dispatch:
   push:
@@ -17,7 +18,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
 
@@ -46,18 +47,43 @@ jobs:
 
       # Release build: the JavaScript is bundled inside, so the app runs on its
       # own without a computer. Signed with the debug key: fine for testers,
-      # not for the Play Store.
+      # not for the Play Store. arm64 for phones, x86_64 for the emulator check.
       - name: Build APK
         working-directory: android
-        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,x86_64
+
+      - run: cp android/app/build/outputs/apk/release/app-release.apk app.apk
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Start-up check on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: ./.github/scripts/smoke.sh
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emulator-check
+          path: |
+            logcat.txt
+            screen.png
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp android/app/build/outputs/apk/release/app-release.apk hostel-tag-test.apk
+          cp app.apk hostel-tag-test.apk
           tag="test-build-${{ github.run_number }}"
           gh release create "$tag" hostel-tag-test.apk \
             --title "Test build ${{ github.run_number }}" \
-            --notes "Bluetooth test bench, built from ${GITHUB_SHA::7}. Open this page on your Android phone and tap hostel-tag-test.apk to install." \
+            --notes "Built from ${GITHUB_SHA::7} and checked to start on an Android emulator. Open this page on your Android phone and tap hostel-tag-test.apk to install." \
             --prerelease

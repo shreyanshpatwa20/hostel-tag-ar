@@ -9,8 +9,10 @@ done
 adb logcat -c
 adb shell am start -n $PKG/.MainActivity
 sleep 30
-adb shell pidof $PKG && echo "APP STILL RUNNING" || echo "APP NOT RUNNING"
+RUNNING=0
+if adb shell pidof $PKG >/dev/null; then RUNNING=1; echo "APP STILL RUNNING"; else echo "APP NOT RUNNING"; fi
 adb logcat -d > logcat.txt || true
 adb exec-out screencap -p > screen.png || true
 echo "----- crash lines -----"
 grep -nE "FATAL EXCEPTION|AndroidRuntime|ReactNativeJS|Exception|Error:" logcat.txt | grep -v "W/System" | head -120 || true
+[ "$RUNNING" = 1 ] || { echo "Smoke test failed: the app crashed or closed on start-up"; exit 1; }
