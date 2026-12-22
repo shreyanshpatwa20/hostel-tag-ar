@@ -1,7 +1,7 @@
 import { PermissionsAndroid, Platform } from 'react-native';
 import { BleManager, ScanMode, State } from 'react-native-ble-plx';
 import BleBeacon from '../modules/ble-beacon';
-import { parsePlayerId, playerUuid } from './proximity';
+import { HitInbox, beaconUuid, nextSeq, parseBeacon, victimPrefix, type HitEvent } from './proximity';
 
 let manager: BleManager | null = null;
 function ble(): BleManager {
@@ -46,19 +46,27 @@ function waitForPoweredOn(timeoutMs = 5000): Promise<void> {
   });
 }
 
+export type ProximityLink = {
+  stop: () => void;
+  /** Tell a nearby player's phone it was hit; it hears this within about half a second. */
+  sendHit: (victimId: string, damage: number) => void;
+};
+
 /**
  * Broadcast this player and listen for others. `onReading` fires for every
- * advertisement heard from another player (many times a second).
- * Returns a function that stops both.
+ * advertisement heard from another player (many times a second); `onHit`
+ * fires once per hit another player landed on me.
  */
 export async function startProximity(
   myId: string,
   onReading: (playerId: string, rssi: number) => void,
+  onHit: (shooterId: string, damage: number) => void,
   onError: (message: string) => void,
-): Promise<() => void> {
+): Promise<ProximityLink> {
   await waitForPoweredOn();
-  await BleBeacon.startAdvertising(playerUuid(myId));
+  await BleBeacon.startAdvertising(beaconUuid(myId));
 
+  const inbox = new HitInbox(myId);
   await ble().startDeviceScan(null, { allowDuplicates: true, scanMode: ScanMode.LowLatency }, (error, device) => {
     if (error) {
       onError(error.message);
@@ -66,13 +74,28 @@ export async function startProximity(
     }
     if (!device || device.rssi == null || !device.serviceUUIDs) return;
     for (const uuid of device.serviceUUIDs) {
-      const id = parsePlayerId(uuid);
-      if (id && id !== myId) onReading(id, device.rssi);
+      const beacon = parseBeacon(uuid);
+      if (!beacon || beacon.playerId === myId) continue;
+      onReading(beacon.playerId, device.rssi);
+      const hit = inbox.receive(beacon.playerId, beacon.hit);
+      if (hit) onHit(beacon.playerId, hit.damage);
     }
   });
 
-  return () => {
-    ble().stopDeviceScan().catch(() => {});
-    BleBeacon.stopAdvertising().catch(() => {});
+  // Re-advertising is asynchronous; chain the calls so they never overlap.
+  let seq = 0;
+  let chain: Promise<unknown> = Promise.resolve();
+  const sendHit = (victimId: string, damage: number) => {
+    seq = nextSeq(seq);
+    const hit: HitEvent = { victimPrefix: victimPrefix(victimId), seq, damage };
+    chain = chain.then(() => BleBeacon.startAdvertising(beaconUuid(myId, hit))).catch((e) => onError(e instanceof Error ? e.message : String(e)));
+  };
+
+  return {
+    sendHit,
+    stop: () => {
+      ble().stopDeviceScan().catch(() => {});
+      BleBeacon.stopAdvertising().catch(() => {});
+    },
   };
 }

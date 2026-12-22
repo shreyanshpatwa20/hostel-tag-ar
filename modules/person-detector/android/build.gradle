@@ -1,0 +1,20 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.persondetector'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.persondetector"
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+  }
+}
+
+dependencies {
+  // On-device pose model, bundled in the app (no download, works offline).
+  implementation 'com.google.mlkit:pose-detection:18.0.0-beta5'
+}

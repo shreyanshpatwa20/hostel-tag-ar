@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { NearbyPlayer, TargetCheck } from '../proximity.ts';
-import { fire, initialCombat, startReload, swapGun, settle } from './combat.ts';
+import { RESPAWN_MS, currentGun, fire, initialCombat, isDown, resolveShot, settle, startReload, swapGun, takeHit, type CombatState } from './combat.ts';
+import { crosshairInPhoto, onAPerson } from './aim.ts';
 
 const target = (id: string): TargetCheck => ({
   kind: 'clear',
@@ -10,48 +11,57 @@ const target = (id: string): TargetCheck => ({
 });
 const label = (id: string) => id.toUpperCase();
 
+function shoot(s: CombatState, t: number, check: TargetCheck, person: boolean | null = true) {
+  const [s1, f] = fire(s, t);
+  if (f.kind !== 'fired') return { s: s1, kind: f.kind };
+  const [s2, r] = resolveShot(s1, currentGun(s1), check, person, label);
+  return { s: s2, kind: r.kind };
+}
+
 test('four rifle hits kill a player and count once', () => {
   let s = initialCombat();
-  let t = 1000;
-  const results = [];
+  const kinds = [];
   for (let i = 0; i < 4; i++) {
-    let r;
-    [s, r] = fire(s, target('abc'), t, label);
-    results.push(r.kind);
-    t += 500;
+    const r = shoot(s, 1000 + i * 500, target('abc'));
+    s = r.s;
+    kinds.push(r.kind);
   }
-  assert.deepEqual(results, ['hit', 'hit', 'hit', 'kill']);
+  assert.deepEqual(kinds, ['hit', 'hit', 'hit', 'kill']);
   assert.equal(s.kills, 1);
   assert.equal(s.ammo, 8);
   assert.equal(s.feed[0].text, 'You [Pulse Rifle] ABC');
 });
 
+test('no person in the crosshair is a miss even with a player in range', () => {
+  const r = shoot(initialCombat(), 1000, target('abc'), false);
+  assert.equal(r.kind, 'no-person');
+  assert.equal(r.s.ammo, 11);
+  assert.deepEqual(r.s.targetHp, {});
+});
+
+test('without a detector, Bluetooth alone decides', () => {
+  assert.equal(shoot(initialCombat(), 1000, target('abc'), null).kind, 'hit');
+});
+
 test('shots faster than the fire rate are ignored', () => {
-  let s = initialCombat();
-  let r;
-  [s, r] = fire(s, target('abc'), 1000, label);
-  assert.equal(r.kind, 'hit');
-  [s, r] = fire(s, target('abc'), 1050, label);
-  assert.equal(r.kind, 'not-ready');
-  assert.equal(s.ammo, 11);
+  const a = shoot(initialCombat(), 1000, target('abc'));
+  const b = shoot(a.s, 1050, target('abc'));
+  assert.equal(b.kind, 'not-ready');
+  assert.equal(b.s.ammo, 11);
 });
 
 test('an unclear target blocks the shot but still uses a round', () => {
-  const s0 = initialCombat();
-  const [s, r] = fire(s0, { kind: 'ambiguous', candidates: [] }, 1000, label);
+  const r = shoot(initialCombat(), 1000, { kind: 'ambiguous', candidates: [] });
   assert.equal(r.kind, 'blocked');
-  assert.equal(s.ammo, 11);
-  assert.equal(s.kills, 0);
+  assert.equal(r.s.ammo, 11);
 });
 
 test('an empty magazine starts a reload, which refills after the reload time', () => {
-  let s = { ...initialCombat(), ammo: 0 };
-  let r;
-  [s, r] = fire(s, target('abc'), 1000, label);
+  let r = shoot({ ...initialCombat(), ammo: 0 }, 1000, target('abc'));
   assert.equal(r.kind, 'empty');
-  [s, r] = fire(s, target('abc'), 2000, label);
+  r = shoot(r.s, 2000, target('abc'));
   assert.equal(r.kind, 'not-ready');
-  s = settle(s, 2800);
+  const s = settle(r.s, 2800);
   assert.equal(s.ammo, 12);
   assert.equal(s.mags, 2);
 });
@@ -61,17 +71,53 @@ test('reload does nothing with a full magazine or no spare mags', () => {
   assert.equal(startReload({ ...initialCombat(), ammo: 3, mags: 0 }, 0).reloadingUntil, 0);
 });
 
-test('swap cycles guns with a fresh magazine', () => {
-  const s = swapGun(initialCombat(), 0);
-  assert.equal(s.gunIdx, 1);
+test('swap cycles guns with a fresh magazine; marksman kills in one shot', () => {
+  let s = swapGun(initialCombat(), 0);
   assert.equal(s.ammo, 4);
-  const [, r] = fire(s, target('abc'), 1000, label);
-  assert.equal(r.kind, 'hit');
+  s = swapGun(s, 0);
+  assert.equal(shoot(s, 5000, target('abc')).kind, 'kill');
 });
 
-test('marksman kills in one shot', () => {
-  const s = swapGun(swapGun(initialCombat(), 0), 0);
-  const [s2, r] = fire(s, target('abc'), 5000, label);
-  assert.equal(r.kind, 'kill');
-  assert.equal(s2.kills, 1);
+test('taking hits lowers my health, and the last one knocks me down', () => {
+  let s = initialCombat();
+  let down;
+  [s, down] = takeHit(s, 'P-AAAA', 50, 1000);
+  assert.equal(s.hp, 50);
+  assert.equal(down, false);
+  [s, down] = takeHit(s, 'P-AAAA', 50, 2000);
+  assert.equal(down, true);
+  assert.equal(s.deaths, 1);
+  assert.ok(isDown(s, 2000 + RESPAWN_MS - 1));
+  assert.equal(shoot(s, 3000, target('abc')).kind, 'down');
+  [s, down] = takeHit(s, 'P-BBBB', 50, 3000);
+  assert.equal(down, false, 'no damage while down');
+});
+
+test('respawn restores full health and ammo', () => {
+  let [s] = takeHit({ ...initialCombat(), ammo: 2 }, 'P-AAAA', 100, 1000);
+  s = settle(s, 1000 + RESPAWN_MS);
+  assert.equal(s.hp, 100);
+  assert.equal(s.ammo, 12);
+  assert.equal(isDown(s, 1000 + RESPAWN_MS), false);
+});
+
+test('crosshair at screen centre maps to photo centre', () => {
+  const p = crosshairInPhoto({ W: 844, H: 390, cx: 422, cy: 195, photoW: 4000, photoH: 3000, zoom: 1 });
+  assert.ok(Math.abs(p.x - 0.5) < 1e-9 && Math.abs(p.y - 0.5) < 1e-9);
+});
+
+test('crosshair above centre maps above photo centre, less so when zoomed', () => {
+  const v = { W: 844, H: 390, cx: 422, cy: 165, photoW: 3000, photoH: 4000 };
+  const plain = crosshairInPhoto({ ...v, zoom: 1 });
+  const aimed = crosshairInPhoto({ ...v, zoom: 1.5 });
+  assert.ok(plain.y < aimed.y && aimed.y < 0.5);
+  assert.ok(Math.abs(plain.x - 0.5) < 1e-9);
+});
+
+test('person box check uses a small margin', () => {
+  const box = { x: 0.4, y: 0.2, w: 0.2, h: 0.6 };
+  assert.equal(onAPerson({ x: 0.5, y: 0.5 }, [box]), true);
+  assert.equal(onAPerson({ x: 0.62, y: 0.5 }, [box]), true);
+  assert.equal(onAPerson({ x: 0.7, y: 0.5 }, [box]), false);
+  assert.equal(onAPerson({ x: 0.5, y: 0.5 }, []), false);
 });

@@ -2,8 +2,19 @@
 // "is there one clear target". No React Native imports, so it runs in plain
 // Node tests (npm test).
 
-/** Every player's broadcast UUID starts with this; the last 12 hex digits are the player id. */
-export const UUID_PREFIX = '6a7f0000-4b1d-4c2e-9a10-';
+/**
+ * Every phone broadcasts one 128-bit UUID that carries both who it is and the
+ * last hit it landed, so a victim's phone learns about a hit over Bluetooth
+ * without any server:
+ *
+ *   6a7f0b1d-IIII-IIII-IIII-VVVVVVVVSSDD
+ *   magic    player id (12 hex)  victim id prefix (8 hex), hit seq (2 hex), damage (2 hex)
+ *
+ * Victim prefix 00000000 and seq 00 mean "no hit yet".
+ */
+export const MAGIC = '6a7f0b1d';
+
+export type HitEvent = { victimPrefix: string; seq: number; damage: number };
 
 /** A random 12-hex-digit player id, e.g. "3fa29c01b7d4". */
 export function makePlayerId(random: () => number = Math.random): string {
@@ -12,17 +23,54 @@ export function makePlayerId(random: () => number = Math.random): string {
   return id;
 }
 
-export function playerUuid(playerId: string): string {
+const hex2 = (n: number) => n.toString(16).padStart(2, '0');
+
+export function beaconUuid(playerId: string, hit?: HitEvent): string {
   if (!/^[0-9a-f]{12}$/.test(playerId)) throw new Error(`Bad player id: ${playerId}`);
-  return UUID_PREFIX + playerId;
+  const tail = hit ? hit.victimPrefix + hex2(hit.seq & 0xff) + hex2(Math.max(0, Math.min(255, hit.damage))) : '000000000000';
+  return `${MAGIC}-${playerId.slice(0, 4)}-${playerId.slice(4, 8)}-${playerId.slice(8, 12)}-${tail}`;
 }
 
-/** The player id inside a broadcast UUID, or null if the UUID isn't one of ours. */
-export function parsePlayerId(uuid: string): string | null {
-  const u = uuid.toLowerCase();
-  if (!u.startsWith(UUID_PREFIX)) return null;
-  const id = u.slice(UUID_PREFIX.length);
-  return /^[0-9a-f]{12}$/.test(id) ? id : null;
+/** The first 8 hex digits of a player id, used to address a hit. */
+export function victimPrefix(playerId: string): string {
+  return playerId.slice(0, 8);
+}
+
+/** Who sent this broadcast, and the last hit it carries; null if it isn't ours. */
+export function parseBeacon(uuid: string): { playerId: string; hit: HitEvent | null } | null {
+  const m = /^6a7f0b1d-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{8})([0-9a-f]{2})([0-9a-f]{2})$/.exec(uuid.toLowerCase());
+  if (!m) return null;
+  const seq = parseInt(m[5], 16);
+  const hit = seq === 0 ? null : { victimPrefix: m[4], seq, damage: parseInt(m[6], 16) };
+  return { playerId: m[1] + m[2] + m[3], hit };
+}
+
+/**
+ * Turns the hit events heard from nearby shooters into new hits on me.
+ * Each shooter's sequence number only counts once. The first time a shooter
+ * is heard its current event is treated as old news (it may be from before
+ * we were in range).
+ */
+export class HitInbox {
+  private lastSeq = new Map<string, number>();
+  private myPrefix: string;
+
+  constructor(myId: string) {
+    this.myPrefix = victimPrefix(myId);
+  }
+
+  receive(shooterId: string, hit: HitEvent | null): HitEvent | null {
+    const seq = hit?.seq ?? 0;
+    const prev = this.lastSeq.get(shooterId);
+    this.lastSeq.set(shooterId, seq);
+    if (prev === undefined || prev === seq || !hit) return null;
+    return hit.victimPrefix === this.myPrefix ? hit : null;
+  }
+}
+
+/** Next hit sequence number: 1..255, never 0. */
+export function nextSeq(seq: number): number {
+  return (seq % 255) + 1;
 }
 
 /** Short label for a player id, e.g. "P-3FA2". */

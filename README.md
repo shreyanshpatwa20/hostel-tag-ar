@@ -4,11 +4,26 @@ A camera-and-Bluetooth tag game for hostels: random game windows, a gun HUD,
 and hits confirmed by who is physically closest to where you're aiming.
 
 **Current stage: practice mode.** The app opens on the combat screen: live
-camera, crosshair, a first-person gun, FIRE, reload and three guns to swap
-between. A shot hits when Bluetooth finds exactly one player within range.
-Hits only count on the shooter's phone for now: the other player's phone
-doesn't know it was hit until the game server is added. Tap the Bluetooth
-chip at the top to open the test bench.
+camera, crosshair, a first-person gun, FIRE, AIM (1.5× zoom), reload, three
+guns, your health, and a distance radar.
+
+How a shot works:
+
+1. FIRE uses a round straight away (recoil, flash, vibration).
+2. The phone takes a quick low-resolution photo and checks, on the device, for a
+   person under the crosshair (Apple Vision on iPhone, Google ML Kit on
+   Android). The photo is deleted straight after. No person → miss.
+3. Bluetooth must report exactly one player within about 4 m. Two players at a
+   similar distance → the shot is blocked.
+4. On a hit, the shooter's phone puts "hit P-xxxx for 25" into its Bluetooth
+   broadcast. The victim's phone hears it within about half a second, loses
+   health, vibrates, and at 0 shows a 15-second respawn screen. No server is
+   involved, so it only works between phones that are near each other, which
+   they always are when one shoots the other.
+
+The radar shows how far each nearby player is. Bluetooth cannot tell
+direction, so the positions around the circle are not real directions.
+Tap the Bluetooth chip at the top to open the test bench.
 
 ## What the test bench does
 
@@ -106,7 +121,10 @@ The first time you build, Expo may ask you to change the app id
 | `App.tsx` | Switches between the combat screen and the test bench |
 | `src/screens/CombatScreen.tsx` | Camera + gun screen |
 | `src/screens/BenchScreen.tsx` | Bluetooth test bench |
-| `src/game/` | Guns, skins and combat rules: ammo, reload, damage, kills (tested) |
+| `src/game/` | Guns, skins, combat rules (ammo, reload, damage, own health, respawn) and crosshair-to-photo maths (tested) |
+| `src/components/` | Gun drawing, distance radar |
+| `modules/person-detector/` | Our native module that finds people in a photo (Swift + Kotlin) |
+| `patches/` | One-line patch so the Android camera preview can be magnified for AIM |
 | `src/proximity.ts` | Signal smoothing, distance estimate, hit/blocked rules (tested) |
 | `src/bluetooth.ts` | Permissions, scanning (`react-native-ble-plx`) and broadcasting |
 | `modules/ble-beacon/` | Our own native module that broadcasts the player id (Swift + Kotlin) |
@@ -117,6 +135,6 @@ Developer commands: `npm test`, `npm run typecheck`.
 
 1. ✅ Bluetooth test bench (this)
 2. ✅ Camera + gun screen (practice mode)
-3. On-device person detection in the crosshair
+3. ✅ Person detection in the crosshair, hits reach the victim's phone over Bluetooth
 4. Rooms, health, kills and respawn on Firebase; random game windows with push alerts
 5. Gun locker and skins

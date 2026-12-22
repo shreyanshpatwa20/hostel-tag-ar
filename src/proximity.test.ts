@@ -2,11 +2,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  HitInbox,
   ProximityTracker,
+  beaconUuid,
   checkTarget,
   makePlayerId,
-  parsePlayerId,
-  playerUuid,
+  nextSeq,
+  parseBeacon,
   rssiToMetres,
   type NearbyPlayer,
 } from './proximity.ts';
@@ -14,13 +16,39 @@ import {
 test('player id survives a round trip through the broadcast UUID', () => {
   const id = makePlayerId();
   assert.match(id, /^[0-9a-f]{12}$/);
-  const uuid = playerUuid(id);
-  assert.equal(uuid.length, 36);
-  assert.equal(parsePlayerId(uuid.toUpperCase()), id);
+  const uuid = beaconUuid(id);
+  assert.match(uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  assert.deepEqual(parseBeacon(uuid.toUpperCase()), { playerId: id, hit: null });
+});
+
+test('a hit event survives a round trip', () => {
+  const uuid = beaconUuid('aaaaaaaaaaaa', { victimPrefix: '12345678', seq: 7, damage: 25 });
+  assert.equal(uuid, '6a7f0b1d-aaaa-aaaa-aaaa-123456780719');
+  assert.deepEqual(parseBeacon(uuid), { playerId: 'aaaaaaaaaaaa', hit: { victimPrefix: '12345678', seq: 7, damage: 25 } });
 });
 
 test('UUIDs from other apps are ignored', () => {
-  assert.equal(parsePlayerId('0000180d-0000-1000-8000-00805f9b34fb'), null);
+  assert.equal(parseBeacon('0000180d-0000-1000-8000-00805f9b34fb'), null);
+});
+
+test('hit inbox applies each new hit for me exactly once', () => {
+  const inbox = new HitInbox('123456789abc');
+  const hit = (seq: number, victim = '12345678') => ({ victimPrefix: victim, seq, damage: 25 });
+  assert.equal(inbox.receive('shooter', null), null); // first sighting
+  assert.deepEqual(inbox.receive('shooter', hit(1)), hit(1));
+  assert.equal(inbox.receive('shooter', hit(1)), null); // same broadcast heard again
+  assert.equal(inbox.receive('shooter', hit(2, 'ffffffff')), null); // someone else hit
+  assert.deepEqual(inbox.receive('shooter', hit(3)), hit(3));
+});
+
+test('a hit already on air when a shooter is first heard is ignored', () => {
+  const inbox = new HitInbox('123456789abc');
+  assert.equal(inbox.receive('shooter', { victimPrefix: '12345678', seq: 4, damage: 25 }), null);
+});
+
+test('sequence numbers wrap without hitting 0', () => {
+  assert.equal(nextSeq(1), 2);
+  assert.equal(nextSeq(255), 1);
 });
 
 test('distance grows as the signal weakens', () => {
