@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Install the APK on the emulator, open it, and save what Android logged.
+# Install the APK on the emulator, open it, check it keeps running, then fire
+# a few shots and check the camera preview is still moving afterwards.
 set -u
 PKG=com.hosteltag.ar
 adb install -r app.apk
@@ -11,8 +12,36 @@ adb shell am start -n $PKG/.MainActivity
 sleep 30
 RUNNING=0
 if adb shell pidof $PKG >/dev/null; then RUNNING=1; echo "APP STILL RUNNING"; else echo "APP NOT RUNNING"; fi
+
+python3 -m pip install --quiet pillow >/dev/null 2>&1 || pip install --quiet pillow
+shot() { adb exec-out screencap -p > "$1"; }
+live() { python3 .github/scripts/camera_live.py "$1" "$2"; }
+
+FROZEN=0
+if [ "$RUNNING" = 1 ]; then
+  shot a1.png; sleep 1.5; shot a2.png
+  BEFORE=$(live a1.png a2.png)
+  # FIRE is 84 dp from the right and bottom edges.
+  read W H < <(python3 -c "import struct;d=open('a1.png','rb').read();print(*struct.unpack('>II',d[16:24]))")
+  DENS=$(adb shell wm density | tr -dc '0-9\n' | tail -1)
+  X=$(( W - 84 * DENS / 160 )); Y=$(( H - 84 * DENS / 160 ))
+  echo "screen ${W}x${H} density $DENS, tapping FIRE at $X,$Y"
+  for i in 1 2 3; do adb shell input tap $X $Y; sleep 0.6; done
+  sleep 3
+  shot b1.png; sleep 1.5; shot b2.png
+  AFTER=$(live b1.png b2.png)
+  sleep 8
+  shot c1.png; sleep 1.5; shot c2.png
+  LATER=$(live c1.png c2.png)
+  echo "CAMERA CHANGE before firing: $BEFORE, 3 s after: $AFTER, 12 s after: $LATER"
+  if python3 -c "import sys;b,a,l=map(float,sys.argv[1:]);sys.exit(0 if b>1 and (a<0.3 or l<0.3) else 1)" "$BEFORE" "$AFTER" "$LATER"; then
+    FROZEN=1; echo "CAMERA FROZE AFTER FIRING"
+  fi
+  cp b1.png screen.png
+fi
+
 adb logcat -d > logcat.txt || true
-adb exec-out screencap -p > screen.png || true
 echo "----- crash lines -----"
-grep -nE "FATAL EXCEPTION|AndroidRuntime|ReactNativeJS|Exception|Error:" logcat.txt | grep -v "W/System" | head -120 || true
+grep -nE "FATAL EXCEPTION|AndroidRuntime|ReactNativeJS|CameraX|Camera2|ExpoCamera|PersonDetector|Exception|Error:" logcat.txt | grep -iv "GCM-GMS\|constellation\|AiAi\|Conscrypt\|NearbyDiscovery" | head -150 || true
 [ "$RUNNING" = 1 ] || { echo "Smoke test failed: the app crashed or closed on start-up"; exit 1; }
+[ "$FROZEN" = 0 ] || { echo "Smoke test failed: camera preview froze after firing"; exit 1; }
