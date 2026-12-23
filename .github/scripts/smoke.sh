@@ -9,7 +9,7 @@ for p in CAMERA BLUETOOTH_SCAN BLUETOOTH_CONNECT BLUETOOTH_ADVERTISE; do
 done
 adb logcat -c
 adb shell am start -n $PKG/.MainActivity
-sleep 30
+sleep 45
 RUNNING=0
 if adb shell pidof $PKG >/dev/null; then RUNNING=1; echo "APP STILL RUNNING"; else echo "APP NOT RUNNING"; fi
 
@@ -37,6 +37,7 @@ if [ "$RUNNING" = 1 ]; then
   if python3 -c "import sys;b,a,l=map(float,sys.argv[1:]);sys.exit(0 if b>1 and (a<0.3 or l<0.3) else 1)" "$BEFORE" "$AFTER" "$LATER"; then
     FROZEN=1; echo "CAMERA FROZE AFTER FIRING"
   fi
+  python3 -c "import sys;sys.exit(0 if float(sys.argv[1])>1 else 1)" "$BEFORE" || echo "WARNING: emulator camera was not live before firing; freeze check is not meaningful"
   cp b1.png screen.png
 fi
 
