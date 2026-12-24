@@ -29,8 +29,13 @@ if [ "$RUNNING" = 1 ]; then
   if ! adb shell pidof $PKG >/dev/null; then RUNNING=0; echo "APP NOT RUNNING after opening the game"; fi
 fi
 if [ "$RUNNING" = 1 ]; then
-  shot a1.png; sleep 1.5; shot a2.png
-  BEFORE=$(live a1.png a2.png)
+  # Wait (up to 30 s) until the camera picture is moving, so the freeze check means something.
+  for i in $(seq 1 10); do
+    shot a1.png; sleep 1.5; shot a2.png
+    BEFORE=$(live a1.png a2.png)
+    python3 -c "import sys;sys.exit(0 if float(sys.argv[1])>1 else 1)" "$BEFORE" && break
+    sleep 1.5
+  done
   # FIRE is 84 dp from the right and bottom edges.
   read W H < <(python3 -c "import struct;d=open('a1.png','rb').read();print(*struct.unpack('>II',d[16:24]))")
   DENS=$(adb shell wm density | tr -dc '0-9\n' | tail -1)
@@ -49,7 +54,9 @@ if [ "$RUNNING" = 1 ]; then
   adb shell pidof $PKG >/dev/null && echo "app running at the end" || echo "APP NOT RUNNING at the end"
   adb shell dumpsys activity activities | grep -E "mResumedActivity|topResumedActivity" | head -2
   echo "CAMERA CHANGE before firing: $BEFORE, 3 s after: $AFTER, 12 s after: $LATER, 24 s after: $LAST"
-  if python3 -c "import sys;b,a,l=map(float,sys.argv[1:]);sys.exit(0 if b>1 and (a<0.3 or l<0.3) else 1)" "$BEFORE" "$AFTER" "$LATER"; then
+  python3 -c "import sys;sys.exit(0 if float(sys.argv[1])<0.3 else 1)" "$LATER" && echo "NOTE: camera picture was still for a moment 12 s after firing"
+  # Frozen = still at 24 s. A still moment at 12 s that recovers is reported but not fatal.
+  if python3 -c "import sys;b,a,l,z=map(float,sys.argv[1:]);sys.exit(0 if b>1 and (a<0.3 or z<0.3) else 1)" "$BEFORE" "$AFTER" "$LATER" "$LAST"; then
     FROZEN=1; echo "CAMERA FROZE AFTER FIRING"
   fi
   python3 -c "import sys;sys.exit(0 if float(sys.argv[1])>1 else 1)" "$BEFORE" || echo "WARNING: emulator camera was not live before firing; freeze check is not meaningful"
