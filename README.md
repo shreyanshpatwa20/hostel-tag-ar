@@ -41,7 +41,8 @@ AR pickups (Android, Google ARCore, free):
 - On phones with Google Play Services for AR, the game camera is an ARCore
   view. Point it at the floor and ammo crates, med kits, armour plates and
   grenades appear on the ground within a few metres. They stay put as you
-  walk around. Walk within 2 m and tap one to take it.
+  walk around. Shoot one (crosshair on it, up to 8 m) or tap it from up to
+  3.5 m to take it.
 - Bullet holes stick to the real wall or floor the crosshair hit.
 - Grenades hit every player in your room within about 5 m (Bluetooth), for
   50 damage, without needing the camera.

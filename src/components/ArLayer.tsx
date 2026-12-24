@@ -10,7 +10,12 @@ import { C } from '../theme';
 // draws icons where they are on screen ~15 times a second.
 
 /** Walk this close (metres) to pick something up. */
-const PICK_RANGE_M = 2;
+const PICK_RANGE_M = 3.5;
+/** Shoot a pickup from up to this far away (metres) to take it. */
+const SHOOT_PICK_RANGE_M = 8;
+
+/** On-screen icon size for a pickup this far away. */
+const iconSize = (d: number, zoom: number) => Math.max(34, Math.min(76, 90 / Math.max(0.6, d))) * zoom;
 const HOLE_LIFE_MS = 15000;
 
 export type ArApi = {
@@ -18,6 +23,9 @@ export type ArApi = {
   /** Leave a bullet hole where the crosshair points; returns an id to cancel it, or -1. */
   shoot(x: number, y: number): Promise<number>;
   cancelHole(id: number): void;
+  /** The pickup under this screen point, if one is close enough to shoot. */
+  pickupAt(x: number, y: number): { id: number; type: PickupType } | null;
+  remove(id: number): void;
 };
 
 export function ArLayer({
@@ -35,8 +43,12 @@ export function ArLayer({
   onError: (message: string) => void;
 }) {
   const ar = useRef<ArViewHandle>(null);
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
   const [info, setInfo] = useState<ArFrameInfo | null>(null);
   const holeBorn = useRef(new Map<number, number>());
+  const infoRef = useRef<ArFrameInfo | null>(null);
+  infoRef.current = info;
 
   useEffect(() => {
     apiRef.current = {
@@ -52,6 +64,20 @@ export function ArLayer({
         }
         return id;
       },
+      pickupAt: (x, y) => {
+        const z = zoomRef.current;
+        let best: { id: number; type: PickupType; d: number } | null = null;
+        for (const p of infoRef.current?.pickups ?? []) {
+          if (p.d > SHOOT_PICK_RANGE_M) continue;
+          const size = iconSize(p.d, z);
+          // The icon sits just above its spot on the floor; be generous around it.
+          const inX = Math.abs(x - p.x) <= size * 0.75;
+          const inY = y >= p.y - size * 1.4 && y <= p.y + size * 0.5;
+          if (inX && inY && (!best || p.d < best.d)) best = { id: p.id, type: pickupType(p.id), d: p.d };
+        }
+        return best && { id: best.id, type: best.type };
+      },
+      remove: (id) => ar.current?.remove(id),
       cancelHole: (id) => {
         holeBorn.current.delete(id);
         ar.current?.remove(id);
@@ -102,7 +128,8 @@ export function ArLayer({
         const type = pickupType(p.id);
         const def = PICKUPS[type];
         const near = p.d <= PICK_RANGE_M;
-        const size = Math.max(34, Math.min(76, 90 / Math.max(0.6, p.d))) * zoom;
+        const size = iconSize(p.d, zoom);
+        const shootable = p.d <= SHOOT_PICK_RANGE_M;
         return (
           <Pressable
             key={p.id}
@@ -111,11 +138,12 @@ export function ArLayer({
               if (onPickup(type)) ar.current?.remove(p.id);
             }}
             accessibilityLabel={`${def.name}, ${p.d.toFixed(1)} metres${near ? ', tap to pick up' : ''}`}
+            hitSlop={16}
             style={[s.pickup, { left: p.x - size / 2, top: p.y - size, width: size }]}
           >
             <PickupIcon type={type} size={size} />
             <Text style={[s.pickTag, { borderColor: def.color, color: near ? C.onAmber : def.color, backgroundColor: near ? def.color : 'rgba(5,8,7,0.7)' }]} numberOfLines={1}>
-              {near ? `TAP · ${def.short}` : `${def.short} · ${p.d.toFixed(1)} m`}
+              {near ? `SHOOT OR TAP · ${def.short}` : shootable ? `SHOOT · ${def.short}` : `${def.short} · ${p.d.toFixed(1)} m`}
             </Text>
           </Pressable>
         );

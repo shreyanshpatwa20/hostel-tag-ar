@@ -275,6 +275,13 @@ export function CombatScreen({ prox, onOpenBench, onLeave }: { prox: Proximity; 
     const shotCheck = check; // what Bluetooth said when the trigger was pulled
     sfx.shot(shotGun.id);
     kick(shotGun.damage >= 100);
+
+    // Shooting a pickup on the floor takes it (and the bullet stops there).
+    const pick = arState === 'on' ? arRef.current?.pickupAt(layoutRef.current.cx, layoutRef.current.cy) : null;
+    if (pick) {
+      if (onPickup(pick.type)) arRef.current?.remove(pick.id);
+      return;
+    }
     const markId = arState === 'on' ? undefined : marksRef.current?.add(layoutRef.current.cx, layoutRef.current.cy);
     const arHole = arState === 'on' ? arRef.current?.shoot(layoutRef.current.cx, layoutRef.current.cy) : undefined;
 
