@@ -121,3 +121,41 @@ test('person box check uses a small margin', () => {
   assert.equal(onAPerson({ x: 0.7, y: 0.5 }, [box]), false);
   assert.equal(onAPerson({ x: 0.5, y: 0.5 }, []), false);
 });
+
+test('pickups top up and refuse when full', async () => {
+  const { applyPickup, MAX_MAGS } = await import('./combat.ts');
+  const s = initialCombat();
+  const a = applyPickup(s, 'ammo')!;
+  assert.equal(a.mags, s.mags + 2);
+  assert.equal(applyPickup({ ...s, mags: MAX_MAGS }, 'ammo'), null);
+  assert.equal(applyPickup(s, 'med'), null); // full health
+  assert.equal(applyPickup({ ...s, hp: 30 }, 'med')!.hp, 80);
+  assert.equal(applyPickup(s, 'grenade')!.grenades, 1);
+});
+
+test('armour soaks damage before health', () => {
+  const s = { ...initialCombat(), armor: 50 };
+  const [a] = takeHit(s, 'P-X', 25, 1000);
+  assert.equal(a.armor, 25);
+  assert.equal(a.hp, 100);
+  const [b] = takeHit(a, 'P-X', 50, 2000);
+  assert.equal(b.armor, 0);
+  assert.equal(b.hp, 75);
+});
+
+test('a grenade hits everyone close and uses one grenade', async () => {
+  const { throwGrenade } = await import('./combat.ts');
+  const s = { ...initialCombat(), grenades: 1 };
+  const players = [
+    { id: 'a', metres: 2, readings: 5 },
+    { id: 'b', metres: 4.5, readings: 5 },
+    { id: 'c', metres: 9, readings: 5 },
+  ];
+  const [after, ids] = throwGrenade(s, players, 1000);
+  assert.deepEqual(ids, ['a', 'b']);
+  assert.equal(after.grenades, 0);
+  assert.equal(after.targetHp.a, 50);
+  const [again, none] = throwGrenade(after, players, 2000);
+  assert.deepEqual(none, []);
+  assert.equal(again, after);
+});

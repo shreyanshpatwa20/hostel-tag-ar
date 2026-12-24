@@ -22,6 +22,9 @@ export type CombatState = {
   deaths: number;
   /** My own health. */
   hp: number;
+  /** Armour from pickups; soaks damage before health. */
+  armor: number;
+  grenades: number;
   /** While set, I'm down until this time. */
   downUntil: number;
   lastHitBy: string | null;
@@ -50,6 +53,8 @@ export function initialCombat(): CombatState {
     kills: 0,
     deaths: 0,
     hp: MAX_HEALTH,
+    armor: 0,
+    grenades: 0,
     downUntil: 0,
     lastHitBy: null,
     targetHp: {},
@@ -139,8 +144,65 @@ export function resolveShot(
 export function takeHit(s: CombatState, shooter: string, damage: number, now: number): [CombatState, boolean] {
   s = settle(s, now);
   if (isDown(s, now)) return [s, false];
-  const hp = Math.max(0, s.hp - damage);
-  if (hp > 0) return [{ ...s, hp, lastHitBy: shooter }, false];
-  s = { ...s, hp: 0, lastHitBy: shooter, deaths: s.deaths + 1, downUntil: now + RESPAWN_MS, reloadingUntil: 0 };
+  const soaked = Math.min(s.armor, damage);
+  const armor = s.armor - soaked;
+  const hp = Math.max(0, s.hp - (damage - soaked));
+  if (hp > 0) return [{ ...s, hp, armor, lastHitBy: shooter }, false];
+  s = { ...s, hp: 0, armor: 0, lastHitBy: shooter, deaths: s.deaths + 1, downUntil: now + RESPAWN_MS, reloadingUntil: 0 };
   return [addFeed(s, `${shooter} took you down`), true];
+}
+
+// ---- Pickups found on the ground (AR) ----
+
+export type PickupType = 'ammo' | 'med' | 'armor' | 'grenade';
+
+export const PICKUPS: Record<PickupType, { name: string; short: string; color: string }> = {
+  ammo: { name: 'Ammo crate', short: '+2 MAGS', color: '#FFB020' },
+  med: { name: 'Med kit', short: '+50 HP', color: '#4ADE80' },
+  armor: { name: 'Armour plate', short: '+50 ARMOUR', color: '#3FD0E0' },
+  grenade: { name: 'Frag grenade', short: '+1 GRENADE', color: '#FF6B5B' },
+};
+
+export const MAX_MAGS = 6;
+export const MAX_ARMOR = 100;
+export const MAX_GRENADES = 3;
+/** A grenade hits every player in my room within this many metres (Bluetooth estimate). */
+export const GRENADE_RANGE_M = 5;
+export const GRENADE_DAMAGE = 50;
+
+/** Which pickup a spawned item is, from its id, so every phone would agree. */
+export function pickupType(id: number): PickupType {
+  const order: PickupType[] = ['ammo', 'ammo', 'med', 'armor', 'grenade'];
+  return order[Math.abs(id * 2654435761) % order.length];
+}
+
+/** Apply a pickup; null if it would do nothing (already full), so it stays on the ground. */
+export function applyPickup(s: CombatState, type: PickupType): CombatState | null {
+  switch (type) {
+    case 'ammo':
+      return s.mags >= MAX_MAGS ? null : { ...s, mags: Math.min(MAX_MAGS, s.mags + 2) };
+    case 'med':
+      return s.hp >= MAX_HEALTH ? null : { ...s, hp: Math.min(MAX_HEALTH, s.hp + 50) };
+    case 'armor':
+      return s.armor >= MAX_ARMOR ? null : { ...s, armor: Math.min(MAX_ARMOR, s.armor + 50) };
+    case 'grenade':
+      return s.grenades >= MAX_GRENADES ? null : { ...s, grenades: s.grenades + 1 };
+  }
+}
+
+/** Throw a grenade: everyone within range takes damage, no camera check. */
+export function throwGrenade(s: CombatState, players: { id: string; metres: number; readings: number }[], now: number): [CombatState, string[]] {
+  s = settle(s, now);
+  if (s.grenades <= 0 || isDown(s, now)) return [s, []];
+  const ids = players.filter((p) => p.readings >= 3 && p.metres <= GRENADE_RANGE_M).map((p) => p.id);
+  const targetHp = { ...s.targetHp };
+  let kills = s.kills;
+  for (const id of ids) {
+    const left = Math.max(0, (targetHp[id] ?? MAX_HEALTH) - GRENADE_DAMAGE);
+    if (left === 0) {
+      kills++;
+      delete targetHp[id];
+    } else targetHp[id] = left;
+  }
+  return [{ ...s, grenades: s.grenades - 1, targetHp, kills }, ids];
 }

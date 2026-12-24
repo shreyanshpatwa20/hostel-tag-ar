@@ -1,16 +1,22 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
 import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Linking, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, Animated, AppState, Linking, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { GestureDetector, useLongPressGesture } from 'react-native-gesture-handler';
 import Svg, { Circle, Line, Path, Polygon } from 'react-native-svg';
+import { checkAr, requestArInstall } from '../../modules/ar-view';
 import PersonDetector from '../../modules/person-detector';
+import { ArLayer, type ArApi } from '../components/ArLayer';
 import { BulletMarks, type MarksApi } from '../components/BulletMarks';
 import { GunArt } from '../components/GunArt';
 import { ProximityRadar } from '../components/ProximityRadar';
 import { crosshairInPhoto, onAPerson } from '../game/aim';
 import {
+  PICKUPS,
   RESPAWN_MS,
+  applyPickup,
+  throwGrenade,
+  type PickupType,
   currentGun,
   fire,
   initialCombat,
@@ -86,6 +92,9 @@ export function CombatScreen({ prox, onOpenBench, onLeave }: { prox: Proximity; 
   });
 
   const marksRef = useRef<MarksApi | null>(null);
+  const arRef = useRef<ArApi | null>(null);
+  /** on = Google ARCore camera; off = plain camera; install = ARCore missing but can be installed. */
+  const [arState, setArState] = useState<'checking' | 'on' | 'install' | 'off'>(Platform.OS === 'android' ? 'checking' : 'off');
   const sway = useRef(new Animated.ValueXY({ x: 0, y: 0 })).current;
   const swayRot = useRef(new Animated.Value(0)).current;
   const dip = useRef(new Animated.Value(0)).current;
@@ -114,6 +123,16 @@ export function CombatScreen({ prox, onOpenBench, onLeave }: { prox: Proximity; 
     return () => t.forEach(clearTimeout);
     // Start Bluetooth once when the screen opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const check = () =>
+      checkAr()
+        .then((a) => setArState((cur) => (cur === 'on' ? cur : a === 'supported' ? 'on' : a === 'needs-install' || a === 'installing' ? 'install' : 'off')))
+        .catch(() => setArState('off'));
+    check();
+    const sub = AppState.addEventListener('change', (st) => st === 'active' && check());
+    return () => sub.remove();
   }, []);
 
   // Hits on me arrive over Bluetooth.
@@ -203,6 +222,12 @@ export function CombatScreen({ prox, onOpenBench, onLeave }: { prox: Proximity; 
     if (detectRef.current && t - detectRef.current.t < DETECT_REUSE_MS) return detectRef.current.p;
     const p = (async () => {
       try {
+        if (arState === 'on') {
+          const v = layoutRef.current;
+          const r = (await arRef.current?.detectPerson(v.cx, v.cy)) ?? null;
+          setDetectorOff(r === null ? 'AR detection unavailable' : null);
+          return r;
+        }
         const cam = cameraRef.current;
         if (!cam) return null;
         const pic = await cam.takePictureAsync({ quality: 0.3, skipProcessing: true, shutterSound: false });
@@ -250,7 +275,8 @@ export function CombatScreen({ prox, onOpenBench, onLeave }: { prox: Proximity; 
     const shotCheck = check; // what Bluetooth said when the trigger was pulled
     sfx.shot(shotGun.id);
     kick(shotGun.damage >= 100);
-    const markId = marksRef.current?.add(layoutRef.current.cx, layoutRef.current.cy);
+    const markId = arState === 'on' ? undefined : marksRef.current?.add(layoutRef.current.cx, layoutRef.current.cy);
+    const arHole = arState === 'on' ? arRef.current?.shoot(layoutRef.current.cx, layoutRef.current.cy) : undefined;
 
     const person = await personInCrosshair();
     const [after, r] = resolveShot(combatRef.current, shotGun, shotCheck, person, callsign);
@@ -266,6 +292,7 @@ export function CombatScreen({ prox, onOpenBench, onLeave }: { prox: Proximity; 
       case 'kill':
         // It hit a person, not a wall: no bullet hole.
         if (markId) marksRef.current?.remove(markId);
+        arHole?.then((id) => id > 0 && arRef.current?.cancelHole(id));
         sfx.hit();
         prox.sendHit(r.id, r.damage);
         setHitMark(true);
@@ -280,6 +307,36 @@ export function CombatScreen({ prox, onOpenBench, onLeave }: { prox: Proximity; 
   }
 
   onFireRef.current = onFire;
+
+  function onPickup(type: PickupType): boolean {
+    const next = applyPickup(combatRef.current, type);
+    const def = PICKUPS[type];
+    if (!next) {
+      showToast(`${def.name.toUpperCase()} · ALREADY FULL`, 'dim', 800);
+      return false;
+    }
+    setCombat(next);
+    sfx.hit();
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    showToast(`${def.name.toUpperCase()} · ${def.short}`, 'amber');
+    return true;
+  }
+
+  function onGrenade() {
+    const before = combatRef.current;
+    const [next, ids] = throwGrenade(before, prox.players, Date.now());
+    if (next === before) return;
+    setCombat(next);
+    sfx.shot('scatter');
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+    // One hit at a time over Bluetooth, spaced so each victim hears theirs.
+    ids.forEach((id, i) => later(() => prox.sendHit(id, 50), i * 700));
+    const killed = next.kills - before.kills;
+    if (killed > 0) {
+      setBanner(`GRENADE · ${killed} ELIMINATED`);
+      later(() => setBanner(null), 2500);
+    } else showToast(ids.length ? `GRENADE · HIT ${ids.length}` : 'GRENADE · NOBODY WITHIN 5 m', ids.length ? 'amber' : 'dim');
+  }
 
   function onReload() {
     const next = startReload(combatRef.current, Date.now());
@@ -308,12 +365,25 @@ export function CombatScreen({ prox, onOpenBench, onLeave }: { prox: Proximity; 
 
   return (
     <View style={s.black}>
-      <View style={StyleSheet.absoluteFill} pointerEvents="none">
+      {arState === 'on' ? (
+        <ArLayer
+          zoom={zoom}
+          pickups={!down}
+          apiRef={arRef}
+          onPickup={onPickup}
+          onError={(m) => {
+            setArState('off');
+            showToast(`AR OFF · ${m}`, 'dim', 2500);
+          }}
+        />
+      ) : arState === 'checking' ? null : (
+        <View style={StyleSheet.absoluteFill} pointerEvents="none">
         {/* Without pictureSize, preview and photos run at the sensor's full resolution (up to 50 MP), which froze the preview after a shot. */}
         <CameraView ref={cameraRef} style={[StyleSheet.absoluteFill, { transform: [{ scale: zoom }] }]} facing="back" animateShutter={false} pictureSize={Platform.OS === 'android' ? '1920x1440' : undefined} />
-      </View>
+        </View>
+      )}
       <View style={[s.vignette, aiming && s.vignetteAim]} pointerEvents="none" />
-      <BulletMarks W={W} H={H} zoom={zoom} apiRef={marksRef} />
+      {arState !== 'on' && <BulletMarks W={W} H={H} zoom={zoom} apiRef={marksRef} />}
       {hurt && <View style={s.hurt} pointerEvents="none" />}
 
       {/* top bar */}
@@ -327,6 +397,14 @@ export function CombatScreen({ prox, onOpenBench, onLeave }: { prox: Proximity; 
         </View>
       </View>
 
+      {combat.armor > 0 && (
+        <View style={[s.armorBar, { width: (160 - 16) * (combat.armor / 100) }]} pointerEvents="none" />
+      )}
+      {arState === 'install' && (
+        <Pressable style={[s.panel, s.arChip, { left: cx - 95 }]} onPress={() => requestArInstall()} accessibilityLabel="Install Google Play Services for AR">
+          <Text style={[s.label, { color: C.amber }]}>TAP TO TURN ON AR PICKUPS</Text>
+        </Pressable>
+      )}
       <View style={s.radar} pointerEvents="none">
         <ProximityRadar players={prox.players} lockedId={lock?.id ?? null} size={96} />
       </View>
@@ -453,6 +531,13 @@ export function CombatScreen({ prox, onOpenBench, onLeave }: { prox: Proximity; 
         </Text>
       </View>
 
+      {combat.grenades > 0 && !down && (
+        <Pressable style={s.grenade} onPress={onGrenade} accessibilityLabel={`Throw grenade, ${combat.grenades} left`}>
+          <Text style={s.grenadeText}>GRENADE</Text>
+          <Text style={s.grenadeNum}>×{combat.grenades}</Text>
+        </Pressable>
+      )}
+
       {/* left thumb: hold to aim */}
       <GestureDetector gesture={aimGesture}>
         <View
@@ -515,6 +600,11 @@ const s = StyleSheet.create({
   hpFill: { height: 8 },
   hpNum: { color: C.text, fontWeight: '700', fontSize: 13, minWidth: 28, textAlign: 'right' },
   radar: { position: 'absolute', top: 70, left: 16 },
+  armorBar: { position: 'absolute', top: 54, left: 24, height: 3, borderRadius: 2, backgroundColor: C.cyan },
+  arChip: { top: 62, width: 190, paddingVertical: 8, alignItems: 'center' },
+  grenade: { position: 'absolute', left: 84, bottom: 124, width: 84, height: 44, borderRadius: 22, borderWidth: 1, borderColor: C.red, backgroundColor: 'rgba(5,8,7,0.55)', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 4 },
+  grenadeText: { color: C.red, fontSize: 10, fontWeight: '900', letterSpacing: 1 },
+  grenadeNum: { color: C.text, fontSize: 13, fontWeight: '800' },
   btChip: { top: 12, width: 190, paddingVertical: 6, alignItems: 'center', gap: 2, minHeight: 44, justifyContent: 'center' },
   practice: { color: C.amber, fontWeight: '800', fontSize: 13, letterSpacing: 1.5 },
   leave: { top: 12, right: 16, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },

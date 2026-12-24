@@ -61,6 +61,7 @@ export function HomeScreen({ prox, onReady }: { prox: Proximity; onReady: () => 
         <Text style={s.brand}>HOSTEL TAG</Text>
         <Text style={s.sub}>Pick how you want to play. Everything runs over Bluetooth: no internet needed.</Text>
         {prox.error && <Text style={s.error}>{prox.error}</Text>}
+        <Text style={s.small}>On Android, AR pickups use Google Play Services for AR (ARCore), which is provided by Google LLC and governed by the Google Privacy Policy.</Text>
       </View>
       <View style={s.cards}>
         <Pressable style={s.card} onPress={() => go(0)} accessibilityLabel="Play with everyone nearby">
