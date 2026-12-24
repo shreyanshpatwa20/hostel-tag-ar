@@ -78,6 +78,15 @@ jobs:
             logcat.txt
             *.png
 
+      # When the emulator check fails, publish what it saw so it can be inspected.
+      - name: Publish debug snapshots
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls *.png logcat.txt 2>/dev/null || exit 0
+          gh release create "debug-${{ github.run_number }}" *.png logcat.txt --title "Emulator check failed (run ${{ github.run_number }})" --notes "Screenshots and log from a failed start-up check. Not an app build." --prerelease
+
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}

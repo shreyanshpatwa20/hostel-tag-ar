@@ -43,7 +43,12 @@ if [ "$RUNNING" = 1 ]; then
   sleep 8
   shot c1.png; sleep 1.5; shot c2.png
   LATER=$(live c1.png c2.png)
-  echo "CAMERA CHANGE before firing: $BEFORE, 3 s after: $AFTER, 12 s after: $LATER"
+  sleep 10
+  shot d1.png; sleep 1.5; shot d2.png
+  LAST=$(live d1.png d2.png)
+  adb shell pidof $PKG >/dev/null && echo "app running at the end" || echo "APP NOT RUNNING at the end"
+  adb shell dumpsys activity activities | grep -E "mResumedActivity|topResumedActivity" | head -2
+  echo "CAMERA CHANGE before firing: $BEFORE, 3 s after: $AFTER, 12 s after: $LATER, 24 s after: $LAST"
   if python3 -c "import sys;b,a,l=map(float,sys.argv[1:]);sys.exit(0 if b>1 and (a<0.3 or l<0.3) else 1)" "$BEFORE" "$AFTER" "$LATER"; then
     FROZEN=1; echo "CAMERA FROZE AFTER FIRING"
   fi
