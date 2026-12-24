@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { motion } from '../motionSensor';
+import { settings } from '../settings';
 import { callsign, checkTarget } from '../proximity';
 import type { Proximity } from '../useProximity';
 import { C } from '../theme';
@@ -13,6 +14,7 @@ export function BenchScreen({ myId, prox, onBack }: { myId: string; prox: Proxim
   const { running, error, players, cal, setCal, start, stop } = prox;
   const [lastShot, setLastShot] = useState<string | null>(null);
   const [flip, setFlip] = useState(motion.flip);
+  const [camCheck, setCamCheck] = useState(settings.cameraCheck);
   const check = checkTarget(players);
 
   function testFire() {
@@ -66,6 +68,16 @@ export function BenchScreen({ myId, prox, onBack }: { myId: string; prox: Proxim
           accessibilityLabel="Flip motion direction"
         >
           <Text style={s.btnText}>{flip ? 'MOTION FLIPPED · TAP TO UNDO' : 'FLIP MOTION (if bullet holes slide the wrong way)'}</Text>
+        </Pressable>
+        <Pressable
+          style={[s.btn, s.btnGhost]}
+          onPress={() => {
+            settings.cameraCheck = !settings.cameraCheck;
+            setCamCheck(settings.cameraCheck);
+          }}
+          accessibilityLabel="Turn the camera person check on or off"
+        >
+          <Text style={s.btnText}>{camCheck ? 'CAMERA PERSON CHECK: ON' : 'CAMERA PERSON CHECK: OFF (Bluetooth only)'}</Text>
         </Pressable>
 
         {lastShot && <Text style={s.shot}>{lastShot}</Text>}

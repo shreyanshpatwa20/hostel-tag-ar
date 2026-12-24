@@ -3,7 +3,22 @@
 A camera-and-Bluetooth tag game for hostels: random game windows, a gun HUD,
 and hits confirmed by who is physically closest to where you're aiming.
 
-**Current stage: practice mode.** The app opens on the combat screen: live
+**Current stage: timed matches over Bluetooth.**
+
+The app opens on a mode picker:
+
+- **Play nearby**: everyone around you who picked Nearby is in one game.
+- **Play in a room**: create a room to get a 4-digit code; friends tap Join and
+  type it. Only players with the same code can see or hit each other.
+
+In the lobby anyone can start a 3, 5 or 10-minute match. The start spreads
+phone to phone over Bluetooth, so every phone in range of another player joins
+in and counts down to the same end time. At the end a table ranks everyone by
+kills. "Warm up" opens the game with no timer. No server or internet is used:
+each phone's Bluetooth broadcast carries its room code, the match, its kill
+count and its latest hit.
+
+ The app opens on the combat screen: live
 camera, crosshair, a first-person gun, FIRE, AIM (1.5× zoom), reload, three
 guns, your health, and a distance radar.
 

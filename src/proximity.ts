@@ -3,46 +3,70 @@
 // Node tests (npm test).
 
 /**
- * Every phone broadcasts one 128-bit UUID that carries both who it is and the
- * last hit it landed, so a victim's phone learns about a hit over Bluetooth
- * without any server:
+ * Every phone broadcasts one 128-bit UUID that carries who it is, which room
+ * it is in, the match it knows about, its kill count and the last hit it
+ * landed. Rooms, match timers, scores and hits all travel over Bluetooth:
+ * no server.
  *
- *   6a7f0b1d-IIII-IIII-IIII-VVVVVVVVSSDD
- *   magic    player id (12 hex)  victim id prefix (8 hex), hit seq (2 hex), damage (2 hex)
- *
- * Victim prefix 00000000 and seq 00 mean "no hit yet".
+ *   6a7fPPPP-PPPP-RRRR-MTTT-KKVVVVVVSSDD
+ *   6a7f      magic
+ *   P x8      player id
+ *   R x4      room code (0 = play with everyone nearby)
+ *   M         match id 1..15 (0 = no match)
+ *   T x3      match end time: unix seconds mod 4096 (phones' clocks agree to a second or two)
+ *   K x2      kills this match
+ *   V x6      victim id prefix of the last hit
+ *   S x2, D x2  hit sequence 1..255 (0 = none), damage
  */
-export const MAGIC = '6a7f0b1d';
+export const MAGIC = '6a7f';
 
 export type HitEvent = { victimPrefix: string; seq: number; damage: number };
+export type MatchTag = { id: number; endMod: number };
+export type Beacon = { playerId: string; room: number; match: MatchTag | null; kills: number; hit: HitEvent | null };
 
-/** A random 12-hex-digit player id, e.g. "3fa29c01b7d4". */
+/** A random 8-hex-digit player id, e.g. "3fa29c01". */
 export function makePlayerId(random: () => number = Math.random): string {
   let id = '';
-  for (let i = 0; i < 12; i++) id += Math.floor(random() * 16).toString(16);
+  for (let i = 0; i < 8; i++) id += Math.floor(random() * 16).toString(16);
   return id;
 }
 
-const hex2 = (n: number) => n.toString(16).padStart(2, '0');
+const hex = (n: number, w: number) => Math.max(0, Math.floor(n)).toString(16).padStart(w, '0').slice(-w);
 
-export function beaconUuid(playerId: string, hit?: HitEvent): string {
-  if (!/^[0-9a-f]{12}$/.test(playerId)) throw new Error(`Bad player id: ${playerId}`);
-  const tail = hit ? hit.victimPrefix + hex2(hit.seq & 0xff) + hex2(Math.max(0, Math.min(255, hit.damage))) : '000000000000';
-  return `${MAGIC}-${playerId.slice(0, 4)}-${playerId.slice(4, 8)}-${playerId.slice(8, 12)}-${tail}`;
+export function beaconUuid(b: Beacon): string {
+  if (!/^[0-9a-f]{8}$/.test(b.playerId)) throw new Error(`Bad player id: ${b.playerId}`);
+  const room = hex(Math.min(0xffff, b.room), 4);
+  const match = b.match ? hex(b.match.id & 0xf, 1) + hex(b.match.endMod & 0xfff, 3) : '0000';
+  const kills = hex(Math.min(255, b.kills), 2);
+  const hit = b.hit ? b.hit.victimPrefix + hex(b.hit.seq & 0xff, 2) + hex(Math.min(255, b.hit.damage), 2) : '0000000000';
+  const all = MAGIC + b.playerId + room + match + kills + hit;
+  return `${all.slice(0, 8)}-${all.slice(8, 12)}-${all.slice(12, 16)}-${all.slice(16, 20)}-${all.slice(20)}`;
 }
 
-/** The first 8 hex digits of a player id, used to address a hit. */
+/** The first 6 hex digits of a player id, used to address a hit. */
 export function victimPrefix(playerId: string): string {
-  return playerId.slice(0, 8);
+  return playerId.slice(0, 6);
 }
 
-/** Who sent this broadcast, and the last hit it carries; null if it isn't ours. */
-export function parseBeacon(uuid: string): { playerId: string; hit: HitEvent | null } | null {
-  const m = /^6a7f0b1d-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{8})([0-9a-f]{2})([0-9a-f]{2})$/.exec(uuid.toLowerCase());
-  if (!m) return null;
-  const seq = parseInt(m[5], 16);
-  const hit = seq === 0 ? null : { victimPrefix: m[4], seq, damage: parseInt(m[6], 16) };
-  return { playerId: m[1] + m[2] + m[3], hit };
+/** Decode a broadcast; null if it isn't ours. */
+export function parseBeacon(uuid: string): Beacon | null {
+  const u = uuid.toLowerCase();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(u)) return null;
+  const h = u.replace(/-/g, '');
+  if (!h.startsWith(MAGIC)) return null;
+  const n = (from: number, len: number) => parseInt(h.slice(from, from + len), 16);
+  const matchId = n(16, 1);
+  const seq = n(28, 2);
+  const damage = n(30, 2);
+  // Hits are only ever 25, 50 or 100; anything else is someone else's UUID.
+  if (seq !== 0 && ![25, 50, 100].includes(damage)) return null;
+  return {
+    playerId: h.slice(4, 12),
+    room: n(12, 4),
+    match: matchId === 0 ? null : { id: matchId, endMod: n(17, 3) },
+    kills: n(20, 2),
+    hit: seq === 0 ? null : { victimPrefix: h.slice(22, 28), seq, damage },
+  };
 }
 
 /**

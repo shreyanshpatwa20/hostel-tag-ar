@@ -13,18 +13,23 @@ import {
   type NearbyPlayer,
 } from './proximity.ts';
 
-test('player id survives a round trip through the broadcast UUID', () => {
+test('a broadcast survives a round trip: player, room, match, kills, hit', () => {
   const id = makePlayerId();
-  assert.match(id, /^[0-9a-f]{12}$/);
-  const uuid = beaconUuid(id);
-  assert.match(uuid, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
-  assert.deepEqual(parseBeacon(uuid.toUpperCase()), { playerId: id, hit: null });
+  assert.match(id, /^[0-9a-f]{8}$/);
+  const b = { playerId: id, room: 4821, match: { id: 7, endMod: 3001 }, kills: 12, hit: { victimPrefix: 'abc123', seq: 9, damage: 50 } };
+  const uuid = beaconUuid(b);
+  assert.match(uuid, /^6a7f[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  assert.deepEqual(parseBeacon(uuid.toUpperCase()), b);
 });
 
-test('a hit event survives a round trip', () => {
-  const uuid = beaconUuid('aaaaaaaaaaaa', { victimPrefix: '12345678', seq: 7, damage: 25 });
-  assert.equal(uuid, '6a7f0b1d-aaaa-aaaa-aaaa-123456780719');
-  assert.deepEqual(parseBeacon(uuid), { playerId: 'aaaaaaaaaaaa', hit: { victimPrefix: '12345678', seq: 7, damage: 25 } });
+test('an empty broadcast: nearby mode, no match, no hit', () => {
+  const b = { playerId: 'aaaaaaaa', room: 0, match: null, kills: 0, hit: null };
+  assert.equal(beaconUuid(b), '6a7faaaa-aaaa-0000-0000-000000000000');
+  assert.deepEqual(parseBeacon(beaconUuid(b)), b);
+});
+
+test('a hit with an impossible damage value is not ours', () => {
+  assert.equal(parseBeacon('6a7faaaa-aaaa-0000-0000-00abc1230107'), null);
 });
 
 test('UUIDs from other apps are ignored', () => {
@@ -32,18 +37,18 @@ test('UUIDs from other apps are ignored', () => {
 });
 
 test('hit inbox applies each new hit for me exactly once', () => {
-  const inbox = new HitInbox('123456789abc');
-  const hit = (seq: number, victim = '12345678') => ({ victimPrefix: victim, seq, damage: 25 });
+  const inbox = new HitInbox('12345678');
+  const hit = (seq: number, victim = '123456') => ({ victimPrefix: victim, seq, damage: 25 });
   assert.equal(inbox.receive('shooter', null), null); // first sighting
   assert.deepEqual(inbox.receive('shooter', hit(1)), hit(1));
   assert.equal(inbox.receive('shooter', hit(1)), null); // same broadcast heard again
-  assert.equal(inbox.receive('shooter', hit(2, 'ffffffff')), null); // someone else hit
+  assert.equal(inbox.receive('shooter', hit(2, 'ffffff')), null); // someone else hit
   assert.deepEqual(inbox.receive('shooter', hit(3)), hit(3));
 });
 
 test('a hit already on air when a shooter is first heard is ignored', () => {
-  const inbox = new HitInbox('123456789abc');
-  assert.equal(inbox.receive('shooter', { victimPrefix: '12345678', seq: 4, damage: 25 }), null);
+  const inbox = new HitInbox('12345678');
+  assert.equal(inbox.receive('shooter', { victimPrefix: '123456', seq: 4, damage: 25 }), null);
 });
 
 test('sequence numbers wrap without hitting 0', () => {

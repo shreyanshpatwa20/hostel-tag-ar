@@ -14,10 +14,20 @@ RUNNING=0
 if adb shell pidof $PKG >/dev/null; then RUNNING=1; echo "APP STILL RUNNING"; else echo "APP NOT RUNNING"; fi
 
 python3 -m pip install --quiet pillow >/dev/null 2>&1 || pip install --quiet pillow
+tap_text() {
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb pull /sdcard/ui.xml ui.xml >/dev/null 2>&1
+  if XY=$(python3 .github/scripts/tap_text.py ui.xml "$1"); then echo "tap '$1' at $XY"; adb shell input tap $XY; else echo "could not find '$1' on screen"; fi
+}
 shot() { adb exec-out screencap -p > "$1"; }
 live() { python3 .github/scripts/camera_live.py "$1" "$2"; }
 
 FROZEN=0
+if [ "$RUNNING" = 1 ]; then
+  # Home -> Nearby -> warm-up, which opens the camera.
+  tap_text "play nearby"; sleep 3
+  tap_text "warm up"; sleep 15
+  if ! adb shell pidof $PKG >/dev/null; then RUNNING=0; echo "APP NOT RUNNING after opening the game"; fi
+fi
 if [ "$RUNNING" = 1 ]; then
   shot a1.png; sleep 1.5; shot a2.png
   BEFORE=$(live a1.png a2.png)

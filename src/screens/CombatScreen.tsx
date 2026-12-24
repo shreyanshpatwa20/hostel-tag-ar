@@ -1,7 +1,7 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
 import { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Linking, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, Animated, Linking, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { GestureDetector, useLongPressGesture } from 'react-native-gesture-handler';
 import Svg, { Circle, Line, Path, Polygon } from 'react-native-svg';
 import PersonDetector from '../../modules/person-detector';
@@ -24,9 +24,11 @@ import {
   type CombatState,
 } from '../game/combat';
 import { RARITY_COLOR, SKINS, type GunId } from '../game/guns';
+import { clock } from '../game/match';
 import { swayTarget } from '../game/motion';
 import { listenMotion } from '../motionSensor';
 import { callsign, checkTarget } from '../proximity';
+import { settings } from '../settings';
 import { sfx, loadSounds } from '../sfx';
 import { C } from '../theme';
 import type { Proximity } from '../useProximity';
@@ -41,7 +43,7 @@ const AIM_ZOOM = 1.5;
 /** Shots within this long of a photo reuse its result instead of taking another. */
 const DETECT_REUSE_MS = 600;
 
-export function CombatScreen({ prox, onOpenBench }: { prox: Proximity; onOpenBench: () => void }) {
+export function CombatScreen({ prox, onOpenBench, onLeave }: { prox: Proximity; onOpenBench: () => void; onLeave: () => void }) {
   const { width: W, height: H } = useWindowDimensions();
   const [perm, requestPerm] = useCameraPermissions();
   const [combat, setCombatState] = useState<CombatState>(initialCombat);
@@ -150,6 +152,11 @@ export function CombatScreen({ prox, onOpenBench }: { prox: Proximity; onOpenBen
     });
   }, [reduceMotion, sway, swayRot]);
 
+  // Share my score over Bluetooth for the end-of-match table.
+  useEffect(() => {
+    prox.reportScore(combat.kills, combat.deaths);
+  }, [combat.kills, combat.deaths, prox.reportScore]);
+
   const now = Date.now();
   const down = isDown(combat, now);
 
@@ -192,6 +199,7 @@ export function CombatScreen({ prox, onOpenBench }: { prox: Proximity; onOpenBen
   /** Take a quick photo and check whether a person is under the crosshair. null = detector unavailable. */
   function personInCrosshair(): Promise<boolean | null> {
     const t = Date.now();
+    if (!settings.cameraCheck) return Promise.resolve(null);
     if (detectRef.current && t - detectRef.current.t < DETECT_REUSE_MS) return detectRef.current.p;
     const p = (async () => {
       try {
@@ -301,7 +309,8 @@ export function CombatScreen({ prox, onOpenBench }: { prox: Proximity; onOpenBen
   return (
     <View style={s.black}>
       <View style={StyleSheet.absoluteFill} pointerEvents="none">
-        <CameraView ref={cameraRef} style={[StyleSheet.absoluteFill, { transform: [{ scale: zoom }] }]} facing="back" animateShutter={false} />
+        {/* Without pictureSize, preview and photos run at the sensor's full resolution (up to 50 MP), which froze the preview after a shot. */}
+        <CameraView ref={cameraRef} style={[StyleSheet.absoluteFill, { transform: [{ scale: zoom }] }]} facing="back" animateShutter={false} pictureSize={Platform.OS === 'android' ? '1920x1440' : undefined} />
       </View>
       <View style={[s.vignette, aiming && s.vignetteAim]} pointerEvents="none" />
       <BulletMarks W={W} H={H} zoom={zoom} apiRef={marksRef} />
@@ -327,10 +336,13 @@ export function CombatScreen({ prox, onOpenBench }: { prox: Proximity; onOpenBen
           {prox.error ? 'BLUETOOTH ERROR · TAP' : prox.running ? `BLUETOOTH · ${prox.players.length} NEARBY` : 'BLUETOOTH STARTING…'}
         </Text>
         <Text style={[s.practice, detectorOff ? { color: C.red } : null]} numberOfLines={1}>
-          {detectorOff ? 'CAMERA CHECK OFF' : 'PRACTICE MODE'}
+          {detectorOff ? 'CAMERA CHECK OFF' : `${prox.room ? `ROOM ${prox.room}` : 'NEARBY'} · ${prox.match ? clock(prox.match.endsAt - now) : 'WARM-UP'}`}
         </Text>
       </Pressable>
 
+      <Pressable style={[s.panel, s.leave]} onPress={onLeave} accessibilityLabel="Leave to the lobby">
+        <Text style={s.leaveText}>✕</Text>
+      </Pressable>
       <View style={[s.panel, s.kills]}>
         <Text style={s.label}>K</Text>
         <Text style={s.killNum}>{combat.kills}</Text>
@@ -420,30 +432,25 @@ export function CombatScreen({ prox, onOpenBench }: { prox: Proximity; onOpenBen
         </View>
       )}
 
-      {/* left thumb: ammo */}
-      <View style={[s.panel, s.ammo]}>
-        <Text style={s.label} numberOfLines={1}>
-          {gun.name.toUpperCase()} · <Text style={{ color: RARITY_COLOR[skin.rarity] }}>{skin.name.toUpperCase()}</Text>
+      {/* left edge: ammo, minimal and vertical */}
+      <View style={s.ammo}>
+        <Text style={[s.ammoNum, combat.ammo <= Math.ceil(gun.mag / 4) && { color: C.red }]} accessibilityLabel={`${combat.ammo} of ${gun.mag} rounds`}>
+          {combat.ammo}
         </Text>
-        <View style={s.ammoRow}>
-          <Text style={[s.ammoNum, combat.ammo <= Math.ceil(gun.mag / 4) && { color: C.red }]}>{combat.ammo}</Text>
-          <Text style={s.ammoOf}>
-            / {gun.mag} · {combat.mags} mags
-          </Text>
-        </View>
         <View style={s.pips}>
           {pips.map((full, i) => (
-            <View key={i} style={[s.pip, { backgroundColor: full ? C.amber : 'rgba(242,245,243,0.18)' }]} />
+            <View key={i} style={[s.pip, { height: Math.max(4, Math.min(12, 96 / gun.mag)), backgroundColor: full ? C.amber : 'rgba(242,245,243,0.2)' }]} />
           ))}
         </View>
-        <View style={s.ammoBtns}>
-          <Pressable style={[s.smallBtn, { flex: 1 }]} onPress={onReload}>
-            <Text style={s.smallBtnText}>{reloading ? 'RELOADING…' : 'RELOAD'}</Text>
-          </Pressable>
-          <Pressable style={s.smallBtn} onPress={() => setCombat(swapGun(combatRef.current, Date.now()))}>
-            <Text style={s.smallBtnText}>SWAP</Text>
-          </Pressable>
-        </View>
+        <Pressable style={s.iconBtn} onPress={onReload} accessibilityLabel={reloading ? 'Reloading' : 'Reload'}>
+          <Text style={[s.iconText, reloading && { color: C.amber }]}>↻</Text>
+        </Pressable>
+        <Pressable style={s.iconBtn} onPress={() => setCombat(swapGun(combatRef.current, Date.now()))} accessibilityLabel={`Swap gun, now ${gun.name}`}>
+          <Text style={s.iconText}>⇄</Text>
+        </Pressable>
+        <Text style={[s.gunTag, { color: RARITY_COLOR[skin.rarity] }]} numberOfLines={1}>
+          {gun.name.toUpperCase()}
+        </Text>
       </View>
 
       {/* left thumb: hold to aim */}
@@ -506,12 +513,14 @@ const s = StyleSheet.create({
   hpRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   hpTrack: { flex: 1, height: 8, borderRadius: 2, backgroundColor: 'rgba(242,245,243,0.15)', overflow: 'hidden' },
   hpFill: { height: 8 },
-  hpNum: { color: C.text, fontWeight: '800', fontSize: 15, minWidth: 28, textAlign: 'right' },
+  hpNum: { color: C.text, fontWeight: '700', fontSize: 13, minWidth: 28, textAlign: 'right' },
   radar: { position: 'absolute', top: 70, left: 16 },
   btChip: { top: 12, width: 190, paddingVertical: 6, alignItems: 'center', gap: 2, minHeight: 44, justifyContent: 'center' },
   practice: { color: C.amber, fontWeight: '800', fontSize: 13, letterSpacing: 1.5 },
-  kills: { top: 12, right: 16, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8 },
-  killNum: { color: C.text, fontWeight: '900', fontSize: 22, marginRight: 4 },
+  leave: { top: 12, right: 16, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  leaveText: { color: C.text, fontSize: 18, fontWeight: '800' },
+  kills: { top: 12, right: 68, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8 },
+  killNum: { color: C.text, fontWeight: '800', fontSize: 16, marginRight: 4 },
   feed: { position: 'absolute', top: 64, right: 16, alignItems: 'flex-end', gap: 6 },
   feedItem: { color: C.text, fontSize: 12, backgroundColor: C.glass, paddingHorizontal: 9, paddingVertical: 5, borderRadius: 4, overflow: 'hidden' },
   lockTag: { width: 150, padding: 7, gap: 4 },
@@ -526,18 +535,16 @@ const s = StyleSheet.create({
   toastRed: { backgroundColor: 'rgba(200,30,20,0.9)' },
   toastDim: { backgroundColor: 'rgba(5,8,7,0.8)' },
   toastText: { color: C.onAmber, fontWeight: '800', fontSize: 13, letterSpacing: 1 },
-  ammo: { left: 16, bottom: 16, padding: 12, gap: 8, width: 190 },
-  ammoRow: { flexDirection: 'row', alignItems: 'baseline', gap: 6 },
-  ammoNum: { color: C.text, fontWeight: '900', fontSize: 34, lineHeight: 36 },
-  ammoOf: { color: C.dim, fontWeight: '600', fontSize: 14 },
-  pips: { flexDirection: 'row', gap: 3 },
-  pip: { flex: 1, height: 9, borderRadius: 1 },
-  ammoBtns: { flexDirection: 'row', gap: 8 },
-  smallBtn: { minHeight: 44, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, borderColor: 'rgba(242,245,243,0.4)', alignItems: 'center', justifyContent: 'center' },
-  smallBtnText: { color: C.text, fontWeight: '800', fontSize: 13, letterSpacing: 1 },
+  ammo: { position: 'absolute', left: 12, bottom: 14, width: 52, alignItems: 'center', gap: 6, paddingVertical: 8, borderRadius: 26, backgroundColor: 'rgba(5,8,7,0.45)' },
+  ammoNum: { color: C.text, fontWeight: '800', fontSize: 15 },
+  pips: { flexDirection: 'column-reverse', gap: 2, alignItems: 'center' },
+  pip: { width: 14, borderRadius: 1 },
+  iconBtn: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, borderColor: 'rgba(242,245,243,0.35)', alignItems: 'center', justifyContent: 'center' },
+  iconText: { color: C.text, fontSize: 20, fontWeight: '700' },
+  gunTag: { fontSize: 8, fontWeight: '800', letterSpacing: 1 },
   aim: {
     position: 'absolute',
-    left: 222,
+    left: 84,
     bottom: 28,
     width: 84,
     height: 84,
